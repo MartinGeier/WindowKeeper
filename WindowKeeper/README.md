@@ -27,6 +27,9 @@ configuration.
 - **Virtual desktops.** Each window's desktop is saved, and the window is moved back to that desktop.
   Windows 11 keeps desktop ids across reboots. If a desktop was deleted, the desktop's position
   (1st, 2nd, ...) is used instead.
+- **File Explorer stays on its desktop.** File Explorer windows are never moved to another desktop. Their
+  positions are saved per desktop, and a File Explorer window takes a place saved on the desktop it is on,
+  whatever folder it shows. If nothing was saved for File Explorer on that desktop, it is left alone.
 - **Survives reboots.** Data is in `%APPDATA%\WindowKeeper\layouts.json`. It is written atomically and a
   `.bak` copy is kept. Turn on **Start with Windows** in the menu.
 

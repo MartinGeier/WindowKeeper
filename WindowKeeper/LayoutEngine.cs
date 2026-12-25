@@ -187,8 +187,8 @@ internal sealed class LayoutEngine
         if (TabReader.IsBrowser(w) && w.Tabs.Count == 0 && age < BrowserTabWait) return false;
 
         var layout = MonitorLayout.Current();
-        var taken = _assigned.Values.ToHashSet();
         Guid liveDesktop = _vd.GetDesktopId(h);
+        var taken = _assigned.Where(kv => !HasLeftDesktop(kv.Key, kv.Value)).Select(kv => kv.Value).ToHashSet();
         var best = BuildCandidates(layout)
             .Where(c => !taken.Contains(c.Record.Id))
             .Select(c => (c, score: Score(w, liveDesktop, c)))
@@ -203,6 +203,28 @@ internal sealed class LayoutEngine
                   $"(desktop {best.c.Record.DesktopIndex + 1}, score {best.score})" +
                   (best.c.Exact ? "" : $" from layout [{best.c.Snapshot.Description}]"));
         return true;
+    }
+
+    /// <summary>
+    /// File Explorer folder windows. They are used on every desktop, so they never change desktop: each
+    /// one only takes a place that was saved on the desktop it is on.
+    /// </summary>
+    private static bool StaysOnDesktop(string processName, string className) =>
+        className == "CabinetWClass" && processName.Equals("explorer.exe", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>True if the user moved a File Explorer window away from the desktop of its saved place,
+    /// which leaves that place free for another window there.</summary>
+    private bool HasLeftDesktop(IntPtr h, Guid recordId)
+    {
+        var r = _data.Layouts.Layouts.Values.SelectMany(s => s.Windows).FirstOrDefault(x => x.Id == recordId);
+        return r != null && StaysOnDesktop(r.ProcessName, r.ClassName) && !SameDesktop(_vd.GetDesktopId(h), r);
+    }
+
+    /// <summary>Whether the record was saved on this desktop. Unknown desktops count as the same.</summary>
+    private static bool SameDesktop(Guid liveDesktop, WindowRecord r)
+    {
+        Guid saved = ResolveDesktop(r);
+        return liveDesktop == Guid.Empty || saved == Guid.Empty || liveDesktop == saved;
     }
 
     private sealed record Candidate(WindowRecord Record, LayoutSnapshot Snapshot, bool Exact, int Rank);
@@ -237,6 +259,7 @@ internal sealed class LayoutEngine
     /// <summary>
     /// How well an open window fits a saved record (-1: not the same app). Process and window class must
     /// match. Browser windows are told apart by their tabs, because their title only shows the active tab.
+    /// File Explorer windows only fit records from their own desktop.
     /// </summary>
     private static int Score(LiveWindow w, Guid liveDesktop, Candidate c)
     {
@@ -246,6 +269,7 @@ internal sealed class LayoutEngine
         bool sameTitle = w.Title == r.Title;
         // UWP apps all live in ApplicationFrameHost.exe; only the title tells them apart.
         if (w.ClassName == "ApplicationFrameWindow" && !sameTitle) return -1;
+        if (StaysOnDesktop(w.ProcessName, w.ClassName) && !SameDesktop(liveDesktop, r)) return -1;
 
         int score = c.Exact ? 1000 : Math.Max(100, 500 - c.Rank * 10);
         bool browser = TabReader.IsBrowser(w);
@@ -270,7 +294,8 @@ internal sealed class LayoutEngine
         {
             var target = new Native.RECT(mon.Bounds.Left + r.X, mon.Bounds.Top + r.Y,
                                          mon.Bounds.Left + r.X + r.Width, mon.Bounds.Top + r.Y + r.Height);
-            Guid targetDesktop = Settings.RestoreVirtualDesktops ? ResolveDesktop(r) : Guid.Empty;
+            Guid targetDesktop = Settings.RestoreVirtualDesktops && !StaysOnDesktop(w.ProcessName, w.ClassName)
+                ? ResolveDesktop(r) : Guid.Empty;
 
             var wp = Native.WINDOWPLACEMENT.Create();
             Native.GetWindowPlacement(h, ref wp);
@@ -364,7 +389,7 @@ internal sealed class LayoutEngine
         return changed;
     }
 
-    private Guid ResolveDesktop(WindowRecord r)
+    private static Guid ResolveDesktop(WindowRecord r)
     {
         var desktops = VirtualDesktops.ListDesktopIds();
         if (r.DesktopId != Guid.Empty && desktops.Contains(r.DesktopId)) return r.DesktopId;
